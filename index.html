@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CBB Predictor</title>
+<meta name="theme-color" content="#14284b">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f8;--ink:#14213a;--mute:#5b6780;--line:#d5dbe5;--home:#d9621e;--away:#2f5f9e}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1b31;--ink:#eef2f8;--mute:#9aa8c2;--line:#2a3a58;--home:#f07d38;--away:#6c9bd9}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+header{background:#14284b;color:#fff;padding:14px 16px 0}
+h1{margin:0;font-size:1.3rem}
+#updated{margin:2px 0 8px;font-size:.8rem;opacity:.8}
+nav{display:flex}
+nav button{flex:1;background:none;border:0;border-bottom:4px solid transparent;color:#fff;padding:10px;font:inherit}
+nav button[aria-pressed=true]{border-color:#f07d38;font-weight:700}
+main{max-width:640px;margin:auto;padding:0 16px 40px}
+.game{padding:14px 0;border-bottom:1px solid var(--line)}
+.row{display:flex;justify-content:space-between;gap:12px}
+.row b{font-variant-numeric:tabular-nums;font-size:1.15rem}
+.when{color:var(--mute);font-size:.8rem}
+.bar{display:flex;height:8px;margin-top:6px;gap:2px}
+.bar i{background:var(--away)}
+.bar i+i{background:var(--home)}
+select,input{width:100%;padding:10px;margin-top:12px;font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+input[type=checkbox]{width:auto;margin-right:8px}
+table{width:100%;border-collapse:collapse;margin-top:8px;font-variant-numeric:tabular-nums}
+td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:right}
+td:nth-child(2),th:nth-child(2){text-align:left}
+</style>
+</head>
+<body>
+<header>
+<h1>CBB Predictor</h1>
+<p id="updated">Loading…</p>
+<nav><button data-tab="games">Games</button><button data-tab="rankings">Rankings</button><button data-tab="matchup">Matchup</button></nav>
+</header>
+<main id="main"></main>
+<script>
+let data, tab = "games";
+const main = document.getElementById("main");
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+const pct = p => (p * 100).toFixed(1) + "%";
+const rankOf = t => { const r = data.rankings.find(x => x.team === t); return r ? "#" + r.rank + " " : ""; };
+
+function card(away, home, neutral, when) {
+  const i = data.teams.indexOf(home), j = data.teams.indexOf(away);
+  const p = (neutral ? data.neutral : data.home)[i][j];
+  const box = el("div", undefined, "game");
+  box.append(el("div", when + (neutral ? ", neutral court" : ""), "when"));
+  for (const [team, prob, tag] of [[away, 1 - p, ""], [home, p, neutral ? "" : " (home)"]]) {
+    const row = el("div", undefined, "row");
+    row.append(el("span", rankOf(team) + team + tag), el("b", pct(prob)));
+    box.append(row);
+  }
+  const bar = el("div", undefined, "bar");
+  for (const share of [1 - p, p]) { const s = el("i"); s.style.flex = share; bar.append(s); }
+  box.append(bar);
+  return box;
+}
+
+function games() {
+  const list = data.games || [];
+  if (!list.length) return main.append(el("p", "No games listed for " + (data.games_date || "today") + "."));
+  for (const g of list)
+    main.append(card(g.away, g.home, g.neutral,
+      new Date(g.start).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"})));
+}
+
+function rankings() {
+  const search = el("input"); search.placeholder = "Find a team"; search.setAttribute("aria-label", "Find a team");
+  const table = el("table");
+  const draw = () => {
+    table.replaceChildren();
+    const head = el("tr");
+    for (const h of ["#", "Team", "Rating", "Change"]) head.append(el("th", h));
+    table.append(head);
+    for (const r of data.rankings.filter(r => r.team.toLowerCase().includes(search.value.toLowerCase()))) {
+      const tr = el("tr"), c = r.rank_change || 0;
+      for (const v of [r.rank, r.team, r.model_rating.toFixed(1), c > 0 ? "▲" + c : c < 0 ? "▼" + -c : "–"]) tr.append(el("td", v));
+      table.append(tr);
+    }
+  };
+  search.oninput = draw; draw();
+  main.append(search, table);
+}
+
+const pick = {away: "", home: "", neutral: false};
+function matchup() {
+  const out = el("div");
+  const draw = () => {
+    out.replaceChildren();
+    if (pick.away && pick.home && pick.away !== pick.home) out.append(card(pick.away, pick.home, pick.neutral, "Prediction"));
+    else out.append(el("p", "Pick two different teams."));
+  };
+  for (const side of ["away", "home"]) {
+    const s = el("select"); s.setAttribute("aria-label", side + " team");
+    s.append(new Option(side === "away" ? "Away team" : "Home team", ""));
+    for (const t of data.teams) s.append(new Option(t, t));
+    s.value = pick[side];
+    s.onchange = () => { pick[side] = s.value; draw(); };
+    main.append(s);
+  }
+  const label = el("label"), box = el("input");
+  box.type = "checkbox"; box.checked = pick.neutral;
+  box.onchange = () => { pick.neutral = box.checked; draw(); };
+  label.append(box, "Neutral court");
+  main.append(label, out); draw();
+}
+
+function show() {
+  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  if (!data) return;
+  main.replaceChildren();
+  ({games, rankings, matchup})[tab]();
+}
+document.querySelector("nav").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; show(); } };
+
+async function load() {
+  try {
+    const res = await fetch("latest.json", {cache: "no-store"});
+    if (!res.ok) throw new Error(res.status);
+    data = await res.json();
+    document.getElementById("updated").textContent =
+      "Updated " + data.metadata.trained_at + ", games through " + data.metadata.latest_game_date;
+    show();
+  } catch (e) {
+    document.getElementById("updated").textContent = "Couldn't load the data. Check your connection and reopen the app.";
+  }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+show(); load();
+</script>
+</body>
+</html>
