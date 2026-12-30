@@ -31,13 +31,16 @@ input[type=checkbox]{width:auto;margin-right:8px}
 table{width:100%;border-collapse:collapse;margin-top:8px;font-variant-numeric:tabular-nums}
 td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:right}
 td:nth-child(2),th:nth-child(2){text-align:left}
+.scroll{overflow-x:auto}
+.scroll td{white-space:nowrap}
+h2{font-size:1.1rem;margin:18px 0 4px}
 </style>
 </head>
 <body>
 <header>
 <h1>CBB Predictor</h1>
 <p id="updated">Loading…</p>
-<nav><button data-tab="games">Games</button><button data-tab="rankings">Rankings</button><button data-tab="matchup">Matchup</button></nav>
+<nav><button data-tab="games">Games</button><button data-tab="rankings">Rankings</button><button data-tab="matchup">Matchup</button><button data-tab="teams">Teams</button></nav>
 </header>
 <main id="main"></main>
 <script>
@@ -52,7 +55,38 @@ function el(tag, text, cls) {
 const pct = p => (p * 100).toFixed(1) + "%";
 const rankOf = t => { const r = data.rankings.find(x => x.team === t); return r ? "#" + r.rank + " " : ""; };
 
-function card(away, home, neutral, when) {
+function calc(home, away, neutral) {
+  const a = data.stats[home], b = data.stats[away], hca = neutral ? 0 : data.hca;
+  const poss = a.tempo * b.tempo / 68.5, margin = (a.adjem - b.adjem + hca) * poss / 100;
+  const total = ((a.adjo + b.adjd) + (b.adjo + a.adjd)) / 200 * poss;
+  const over = (x, t) => Math.max(0, x - t);
+  const beats = (x, y) => (x.off_efg - .505) * (y.loss_opp_efg - .505) * 100 + (x.off_orb - .285) * (y.loss_opp_orb - .285) * 100
+    + (x.def_tov - .175) * (y.loss_opp_def_tov - .175) * 100 + (x.three_par - .38) * (y.loss_opp_3par - .38) * 50
+    + (x.tempo - 68.5) / 10 * (y.loss_opp_tempo - 68.5) / 10;
+  const c = {
+    poss, margin, clash: Math.abs(a.tempo - b.tempo),
+    homeScore: Math.max(40, (total + margin) / 2), awayScore: Math.max(40, (total - margin) / 2),
+    efg: (a.off_efg - b.def_efg) - (b.off_efg - a.def_efg),
+    tov: (b.off_tov - a.def_tov) - (a.off_tov - b.def_tov),
+    reb: (a.off_orb - b.def_orb) - (b.off_orb - a.def_orb),
+    reasons: []
+  };
+  const diff = a.adjem - b.adjem;
+  if (Math.abs(diff) >= 1.5) c.reasons.push(`Efficiency edge: ${diff > 0 ? home : away} (+${Math.abs(diff).toFixed(1)} AdjEM)`);
+  if (!neutral) c.reasons.push("Home court advantage: " + home);
+  for (const [v, text, min] of [
+    [over(a.off_efg, .515) * over(b.def_efg, .515) - over(b.off_efg, .515) * over(a.def_efg, .515), "Shooting mismatch (High eFG% vs porous defense)", .0004],
+    [over(b.off_tov, .18) * over(a.def_tov, .185) - over(a.off_tov, .18) * over(b.def_tov, .185), "Turnover trap (Ball-hawking defense vs sloppy offense)", .0004],
+    [over(b.def_orb, .295) * over(a.off_orb, .305) - over(a.def_orb, .295) * over(b.off_orb, .305), "Rebounding mismatch (Elite O-glass vs weak D-boards)", .0004],
+    [over(b.def_ftr, .325) * over(a.off_ftr, .33) - over(a.def_ftr, .325) * over(b.off_ftr, .33), "Foul-drawing edge (High FTr vs foul-prone defense)", .0004],
+    [beats(a, b) - beats(b, a), "Conqueror archetype match (Fits profile of past beaters)", .0004]])
+    if (Math.abs(v) >= min) c.reasons.push(`${text} -> favors ${v > 0 ? home : away}`);
+  if (!c.reasons.length) c.reasons.push("Evenly matched statistical & stylistic profile");
+  c.reasons = c.reasons.slice(0, 4);
+  return c;
+}
+
+function card(away, home, neutral, when, detail) {
   const i = data.teams.indexOf(home), j = data.teams.indexOf(away);
   const p = (neutral ? data.neutral : data.home)[i][j];
   const box = el("div", undefined, "game");
@@ -65,11 +99,35 @@ function card(away, home, neutral, when) {
   const bar = el("div", undefined, "bar");
   for (const share of [1 - p, p]) { const s = el("i"); s.style.flex = share; bar.append(s); }
   box.append(bar);
+  if (data.stats) {
+    const c = calc(home, away, neutral), sign = v => (v >= 0 ? "+" : "") + v.toFixed(3);
+    const note = t => box.append(el("div", t, "when"));
+    note(`Projected score ${c.awayScore.toFixed(1)} – ${c.homeScore.toFixed(1)}`);
+    if (detail) {
+      for (const t of [away, home]) note(`${t}: AdjEM ${data.stats[t].adjem.toFixed(2)}, Elo ${data.stats[t].elo.toFixed(0)}`);
+      note(`Spread: ${home} ${c.margin >= 0 ? "+" : ""}${c.margin.toFixed(1)} points`);
+      note(`Pace ${c.poss.toFixed(1)} possessions, tempo clash ${c.clash.toFixed(1)}`);
+      note(`Home style edges: shooting ${sign(c.efg)}, turnovers ${sign(c.tov)}, rebounding ${sign(c.reb)}`);
+    }
+    for (const r of c.reasons) note("• " + r);
+  }
   return box;
 }
 
+let filter = "All games";
 function games() {
-  const list = data.games || [];
+  const select = el("select"); select.setAttribute("aria-label", "Filter games");
+  for (const f of ["All games", "Top 25", "Close (40–60%)"]) select.append(new Option(f, f));
+  select.value = filter;
+  select.onchange = () => { filter = select.value; show(); };
+  main.append(select);
+  const top25 = t => data.rankings.some(r => r.team === t && r.rank <= 25);
+  const list = (data.games || []).filter(g => {
+    if (filter === "Top 25") return top25(g.home) || top25(g.away);
+    if (filter === "All games") return true;
+    const p = (g.neutral ? data.neutral : data.home)[data.teams.indexOf(g.home)][data.teams.indexOf(g.away)];
+    return p >= .4 && p <= .6;
+  });
   if (!list.length) return main.append(el("p", "No games listed for " + (data.games_date || "today") + "."));
   for (const g of list)
     main.append(card(g.away, g.home, g.neutral,
@@ -82,16 +140,19 @@ function rankings() {
   const draw = () => {
     table.replaceChildren();
     const head = el("tr");
-    for (const h of ["#", "Team", "Rating", "Change"]) head.append(el("th", h));
+    for (const h of ["#", "Team", "Rating", "Change", "Form", "All-D1", "Top 25", "Elo"]) head.append(el("th", h));
     table.append(head);
     for (const r of data.rankings.filter(r => r.team.toLowerCase().includes(search.value.toLowerCase()))) {
       const tr = el("tr"), c = r.rank_change || 0;
-      for (const v of [r.rank, r.team, r.model_rating.toFixed(1), c > 0 ? "▲" + c : c < 0 ? "▼" + -c : "–"]) tr.append(el("td", v));
+      for (const v of [r.rank, r.team, r.model_rating.toFixed(1), c > 0 ? "▲" + c : c < 0 ? "▼" + -c : "–",
+        (r.adjem_trend > 0 ? "+" : "") + r.adjem_trend.toFixed(1), pct(r.all_d1_win_prob), pct(r.avg_top25_win_prob), r.elo.toFixed(0)]) tr.append(el("td", v));
+      tr.onclick = () => { profileTeam = r.team; tab = "teams"; show(); window.scrollTo(0, 0); };
       table.append(tr);
     }
   };
   search.oninput = draw; draw();
-  main.append(search, table);
+  const scroll = el("div", undefined, "scroll"); scroll.append(table);
+  main.append(search, scroll);
 }
 
 const pick = {away: "", home: "", neutral: false};
@@ -99,7 +160,7 @@ function matchup() {
   const out = el("div");
   const draw = () => {
     out.replaceChildren();
-    if (pick.away && pick.home && pick.away !== pick.home) out.append(card(pick.away, pick.home, pick.neutral, "Prediction"));
+    if (pick.away && pick.home && pick.away !== pick.home) out.append(card(pick.away, pick.home, pick.neutral, "Prediction", true));
     else out.append(el("p", "Pick two different teams."));
   };
   for (const side of ["away", "home"]) {
@@ -117,11 +178,38 @@ function matchup() {
   main.append(label, out); draw();
 }
 
+let profileTeam = "";
+function teams() {
+  if (!data.profiles) return main.append(el("p", "Run daily.py and publish to see team profiles."));
+  const s = el("select"); s.setAttribute("aria-label", "Team");
+  s.append(new Option("Choose a team", ""));
+  for (const t of data.teams) s.append(new Option(t, t));
+  s.value = profileTeam;
+  s.onchange = () => { profileTeam = s.value; show(); };
+  main.append(s);
+  const st = data.stats[profileTeam];
+  if (!st) return;
+  main.append(el("h2", rankOf(profileTeam) + profileTeam),
+    el("p", `AdjEM ${st.adjem.toFixed(2)}, offense ${st.adjo.toFixed(1)}, defense ${st.adjd.toFixed(1)}, tempo ${st.tempo.toFixed(1)}, Elo ${st.elo.toFixed(0)}, collapse rate ${pct(st.collapse_rate)}`));
+  for (const [label, val, avg, rank, tag] of data.profiles[profileTeam]) {
+    const row = el("div", undefined, "game");
+    const top = el("div", undefined, "row"); top.append(el("span", label), el("b", val));
+    row.append(top, el("div", `${tag}, ${rank} percentile (D1 average ${avg})`, "when"));
+    main.append(row);
+  }
+  main.append(el("h2", "Who beats them"));
+  if (!st.loss_count) return main.append(el("p", "No losses recorded."));
+  main.append(el("p", `Teams that beat them (${st.loss_count} losses) average:`));
+  for (const [label, key, isPct] of [["Effective FG%", "loss_opp_efg", true], ["3-point attempt rate", "loss_opp_3par", true],
+      ["Offensive rebound %", "loss_opp_orb", true], ["Forced turnover %", "loss_opp_def_tov", true], ["Tempo", "loss_opp_tempo", false]])
+    main.append(el("div", `${label}: ${isPct ? pct(st[key]) : st[key].toFixed(1)}`));
+}
+
 function show() {
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-pressed", b.dataset.tab === tab);
   if (!data) return;
   main.replaceChildren();
-  ({games, rankings, matchup})[tab]();
+  ({games, rankings, matchup, teams})[tab]();
 }
 document.querySelector("nav").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; show(); } };
 
