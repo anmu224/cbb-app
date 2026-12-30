@@ -34,13 +34,15 @@ td:nth-child(2),th:nth-child(2){text-align:left}
 .scroll{overflow-x:auto}
 .scroll td{white-space:nowrap}
 h2{font-size:1.1rem;margin:18px 0 4px}
+nav button{padding:10px 2px;font-size:.9rem}
+.pick{margin:12px 8px 0 0;padding:8px 12px;font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
 </style>
 </head>
 <body>
 <header>
 <h1>CBB Predictor</h1>
 <p id="updated">Loading…</p>
-<nav><button data-tab="games">Games</button><button data-tab="rankings">Rankings</button><button data-tab="matchup">Matchup</button><button data-tab="teams">Teams</button></nav>
+<nav><button data-tab="games">Games</button><button data-tab="rankings">Rankings</button><button data-tab="matchup">Matchup</button><button data-tab="teams">Teams</button><button data-tab="bracket">Bracket</button></nav>
 </header>
 <main id="main"></main>
 <script>
@@ -215,11 +217,108 @@ function teams() {
     main.append(el("div", `${label}: ${isPct ? pct(st[key]) : st[key].toFixed(1)}`));
 }
 
+const REGIONS = ["East", "West", "South", "Midwest"];
+const SEEDS = [1, 16, 8, 9, 5, 12, 4, 13, 6, 11, 3, 14, 7, 15, 2, 10];
+const PAIRINGS = {"East vs West, South vs Midwest": [0, 1, 2, 3], "East vs South, West vs Midwest": [0, 2, 1, 3], "East vs Midwest, West vs South": [0, 3, 1, 2]};
+const ROUNDS = ["Round of 32", "Sweet 16", "Elite 8", "Final Four", "Title game", "Champion"];
+let pairing = Object.keys(PAIRINGS)[0], picks = "";
+
+function projectedField() {
+  const top = data.rankings.slice(0, 68).map(r => r.team), field = [];
+  for (let seed = 1; seed <= 16; seed++) {
+    const order = seed % 2 ? REGIONS : [...REGIONS].reverse();
+    order.forEach((region, k) => field.push({region, seed, teams: [top[(seed - 1) * 4 + k]]}));
+  }
+  [["East", 11], ["West", 11], ["South", 16], ["Midwest", 16]].forEach(([region, seed], k) =>
+    field.find(e => e.region === region && e.seed === seed).teams.push(top[64 + k]));
+  return field;
+}
+
+const beat = (a, b) => data.neutral[data.teams.indexOf(a)][data.teams.indexOf(b)];
+function slots(field) {
+  return PAIRINGS[pairing].flatMap(r => SEEDS.map(seed => field.find(e => e.region === REGIONS[r] && e.seed === seed).teams));
+}
+
+// Exact odds: each slot holds {team: chance of still being alive}
+function odds(field) {
+  let alive = slots(field).map(t => t.length > 1 ? {[t[0]]: beat(t[0], t[1]), [t[1]]: 1 - beat(t[0], t[1])} : {[t[0]]: 1});
+  const reach = {};
+  for (let round = 0; round < 6; round++) {
+    const next = [];
+    for (let i = 0; i < alive.length; i += 2) {
+      const winners = {};
+      for (const [x, y] of [[alive[i], alive[i + 1]], [alive[i + 1], alive[i]]])
+        for (const [a, pa] of Object.entries(x)) {
+          winners[a] = pa * Object.entries(y).reduce((s, [b, pb]) => s + pb * beat(a, b), 0);
+          (reach[a] = reach[a] || [])[round] = winners[a];
+        }
+      next.push(winners);
+    }
+    alive = next;
+  }
+  return reach;
+}
+
+function play(field, random) {
+  const win = (a, b) => (random ? Math.random() < beat(a, b) : beat(a, b) >= .5) ? a : b;
+  let alive = slots(field).map(t => t.length > 1 ? win(t[0], t[1]) : t[0]);
+  const rounds = [];
+  let final = [];
+  while (alive.length > 1) {
+    if (alive.length === 2) final = alive;
+    alive = Array.from({length: alive.length / 2}, (_, i) => win(alive[2 * i], alive[2 * i + 1]));
+    rounds.push(alive);
+  }
+  return {rounds, final};
+}
+
+function bracket() {
+  const field = data.field || projectedField();
+  const seedOf = {};
+  for (const e of field) for (const t of e.teams) seedOf[t] = e.seed;
+  main.append(el("p", data.field ? "Official NCAA field, simulated on neutral courts." : "Projected field: top 68 from the rankings, neutral courts."));
+  const s = el("select"); s.setAttribute("aria-label", "Final Four pairings");
+  for (const p of Object.keys(PAIRINGS)) s.append(new Option(p, p));
+  s.value = pairing;
+  s.onchange = () => { pairing = s.value; picks = ""; show(); };
+  main.append(s);
+  for (const [value, text] of [["", "Title odds"], ["fav", "Favorites bracket"], ["random", "Simulate a bracket"]]) {
+    const b = el("button", text, "pick");
+    b.onclick = () => { picks = value; show(); };
+    main.append(b);
+  }
+  if (!picks) {
+    const table = el("table"), head = el("tr");
+    for (const h of ["Seed", "Team", "Champion", "Title game", "Final Four", "Elite 8", "Sweet 16", "Round of 32"]) head.append(el("th", h));
+    table.append(head);
+    for (const [team, r] of Object.entries(odds(field)).sort((a, b) => b[1][5] - a[1][5])) {
+      const tr = el("tr");
+      for (const v of [seedOf[team], team, ...[5, 4, 3, 2, 1, 0].map(i => pct(r[i]))]) tr.append(el("td", v));
+      table.append(tr);
+    }
+    const scroll = el("div", undefined, "scroll"); scroll.append(table); main.append(scroll);
+    return;
+  }
+  const {rounds, final} = play(field, picks === "random");
+  const champ = rounds[5][0], other = final.find(t => t !== champ);
+  main.append(el("h2", "Champion: " + champ));
+  if (data.stats) {
+    const c = calc(champ, other, true);
+    let hi = Math.round(c.homeScore), lo = Math.round(c.awayScore);
+    if (hi <= lo) hi = lo + 1;
+    main.append(el("p", `Title game: ${champ} ${hi}, ${other} ${lo}`));
+  }
+  rounds.forEach((teams, i) => {
+    main.append(el("h2", ROUNDS[i]));
+    for (const t of teams) main.append(el("div", `(${seedOf[t]}) ${t}`));
+  });
+}
+
 function show() {
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-pressed", b.dataset.tab === tab);
   if (!data) return;
   main.replaceChildren();
-  ({games, rankings, matchup, teams})[tab]();
+  ({games, rankings, matchup, teams, bracket})[tab]();
 }
 document.querySelector("nav").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; show(); } };
 
