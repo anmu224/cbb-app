@@ -55,9 +55,20 @@ function el(tag, text, cls) {
 const pct = p => (p * 100).toFixed(1) + "%";
 const rankOf = t => { const r = data.rankings.find(x => x.team === t); return r ? "#" + r.rank + " " : ""; };
 
+function invNorm(p) {
+  const cdf = z => { const t = 1 / (1 + .2316419 * Math.abs(z));
+    const tail = .3989423 * Math.exp(-z * z / 2) * t * (.3193815 + t * (-.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+    return z > 0 ? 1 - tail : tail; };
+  let lo = -5, hi = 5;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; cdf(mid) < p ? lo = mid : hi = mid; }
+  return (lo + hi) / 2;
+}
+
 function calc(home, away, neutral) {
-  const a = data.stats[home], b = data.stats[away], hca = neutral ? 0 : data.hca;
-  const poss = a.tempo * b.tempo / 68.5, margin = (a.adjem - b.adjem + hca) * poss / 100;
+  const a = data.stats[home], b = data.stats[away];
+  const poss = a.tempo * b.tempo / 68.5;
+  const p = (neutral ? data.neutral : data.home)[data.teams.indexOf(home)][data.teams.indexOf(away)];
+  const margin = (data.sigma || 11) * invNorm(Math.min(.999, Math.max(.001, p)));
   const total = ((a.adjo + b.adjd) + (b.adjo + a.adjd)) / 200 * poss;
   const over = (x, t) => Math.max(0, x - t);
   const beats = (x, y) => (x.off_efg - .505) * (y.loss_opp_efg - .505) * 100 + (x.off_orb - .285) * (y.loss_opp_orb - .285) * 100
@@ -73,7 +84,6 @@ function calc(home, away, neutral) {
   };
   const diff = a.adjem - b.adjem;
   if (Math.abs(diff) >= 1.5) c.reasons.push(`Efficiency edge: ${diff > 0 ? home : away} (+${Math.abs(diff).toFixed(1)} AdjEM)`);
-  if (!neutral) c.reasons.push("Home court advantage: " + home);
   for (const [v, text, min] of [
     [over(a.off_efg, .515) * over(b.def_efg, .515) - over(b.off_efg, .515) * over(a.def_efg, .515), "Shooting mismatch (High eFG% vs porous defense)", .0004],
     [over(b.off_tov, .18) * over(a.def_tov, .185) - over(a.off_tov, .18) * over(b.def_tov, .185), "Turnover trap (Ball-hawking defense vs sloppy offense)", .0004],
