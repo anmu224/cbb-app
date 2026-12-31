@@ -55,6 +55,7 @@ function el(tag, text, cls) {
   return e;
 }
 const pct = p => (p * 100).toFixed(1) + "%";
+const signed = (v, d) => v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(d);
 const rankOf = t => { const r = data.rankings.find(x => x.team === t); return r ? "#" + r.rank + " " : ""; };
 
 function invNorm(p) {
@@ -152,12 +153,12 @@ function rankings() {
   const draw = () => {
     table.replaceChildren();
     const head = el("tr");
-    for (const h of ["#", "Team", "Rating", "Change", "Form", "All-D1", "Top 25", "Elo"]) head.append(el("th", h));
+    for (const h of ["#", "Team", "Rating", "Change", "Form", "All-D1", "Top 25", "Elo", "SOS", "Luck"]) head.append(el("th", h));
     table.append(head);
     for (const r of data.rankings.filter(r => r.team.toLowerCase().includes(search.value.toLowerCase()))) {
       const tr = el("tr"), c = r.rank_change || 0;
       for (const v of [r.rank, r.team, r.model_rating.toFixed(1), c > 0 ? "▲" + c : c < 0 ? "▼" + -c : "–",
-        (r.adjem_trend > 0 ? "+" : "") + r.adjem_trend.toFixed(1), pct(r.all_d1_win_prob), pct(r.avg_top25_win_prob), r.elo.toFixed(0)]) tr.append(el("td", v));
+        (r.adjem_trend > 0 ? "+" : "") + r.adjem_trend.toFixed(1), pct(r.all_d1_win_prob), pct(r.avg_top25_win_prob), r.elo.toFixed(0), signed(r.sos, 1), signed(r.luck, 3)]) tr.append(el("td", v));
       tr.onclick = () => { profileTeam = r.team; tab = "teams"; show(); window.scrollTo(0, 0); };
       table.append(tr);
     }
@@ -203,6 +204,9 @@ function teams() {
   if (!st) return;
   main.append(el("h2", rankOf(profileTeam) + profileTeam),
     el("p", `AdjEM ${st.adjem.toFixed(2)}, offense ${st.adjo.toFixed(1)}, defense ${st.adjd.toFixed(1)}, tempo ${st.tempo.toFixed(1)}, Elo ${st.elo.toFixed(0)}, collapse rate ${pct(st.collapse_rate)}`));
+  const c = data.rankings.find(r => r.team === profileTeam);
+  if (c && c.sos != null)
+    main.append(el("p", `Strength of schedule ${signed(c.sos, 2)} (opponents' offense ${c.sos_o.toFixed(1)}, defense ${c.sos_d.toFixed(1)}), luck ${signed(c.luck, 3)}`));
   for (const [label, val, avg, rank, tag] of data.profiles[profileTeam]) {
     const row = el("div", undefined, "game");
     const top = el("div", undefined, "row"); top.append(el("span", label), el("b", val));
@@ -340,7 +344,9 @@ const HELP = [
     "Change: places moved since the previous update.",
     "Form: recent opponent-adjusted margin compared with season efficiency. Positive means playing better lately.",
     "All-D1 and Top 25: expected win rate on a neutral court against those groups.",
-    "Elo: a rating that moves with each result and margin of victory."]],
+    "Elo: a rating that moves with each result and margin of victory.",
+    "SOS: average efficiency margin of opponents played this season. Higher means a tougher schedule.",
+    "Luck: actual win rate minus the rate expected from points scored and allowed. Positive means more wins than the scoring suggests."]],
   ["Teams", ["AdjEM: points scored minus points allowed per 100 possessions, adjusted for opponents.",
     "Percentiles compare a team with the rest of Division I. 80th or higher is a strength, 20th or lower a weakness.",
     "Collapse rate: how often a team falls more than 10 points short of its expected margin.",
