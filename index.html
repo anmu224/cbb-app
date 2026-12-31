@@ -34,7 +34,7 @@ td:nth-child(2),th:nth-child(2){text-align:left}
 .scroll{overflow-x:auto}
 .scroll td{white-space:nowrap}
 h2{font-size:1.1rem;margin:18px 0 4px}
-nav button{padding:10px 2px;font-size:.9rem}
+nav button{padding:10px 2px;font-size:.8rem}
 .pick{margin:12px 8px 0 0;padding:8px 12px;font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
 </style>
 </head>
@@ -42,7 +42,7 @@ nav button{padding:10px 2px;font-size:.9rem}
 <header>
 <h1>CBB Predictor</h1>
 <p id="updated">Loading…</p>
-<nav><button data-tab="games">Games</button><button data-tab="rankings">Rankings</button><button data-tab="matchup">Matchup</button><button data-tab="teams">Teams</button><button data-tab="bracket">Bracket</button></nav>
+<nav><button data-tab="games">Games</button><button data-tab="rankings">Rankings</button><button data-tab="matchup">Matchup</button><button data-tab="teams">Teams</button><button data-tab="bracket">Bracket</button><button data-tab="help">Help</button></nav>
 </header>
 <main id="main"></main>
 <script>
@@ -327,8 +327,38 @@ function bracket() {
   });
 }
 
+const HELP = [
+  ["Games", ["Today's Division I games with each team's chance to win.",
+    "Filter by Top 25 matchups or close games (40% to 60%)."]],
+  ["Win odds, score and spread", ["Win odds come from a combination of machine learning models trained on past games.",
+    "The spread and projected score margin are converted from those odds, so they favor the same team. Total points come from efficiency and pace.",
+    "Home court advantage is included unless the game is on a neutral court."]],
+  ["Reasons and style edges", ["Reasons point out notable matchup factors. They explain style differences and aren't a full account of how the model reached its odds.",
+    "Positive shooting, turnover and rebounding edges favor the home team, or the second team listed on neutral courts.",
+    "Pace is the expected number of possessions. Tempo clash is the gap between the teams' usual speeds."]],
+  ["Rankings", ["Rating: the model's strength rating, where 50 is an average team.",
+    "Change: places moved since the previous update.",
+    "Form: recent opponent-adjusted margin compared with season efficiency. Positive means playing better lately.",
+    "All-D1 and Top 25: expected win rate on a neutral court against those groups.",
+    "Elo: a rating that moves with each result and margin of victory."]],
+  ["Teams", ["AdjEM: points scored minus points allowed per 100 possessions, adjusted for opponents.",
+    "Percentiles compare a team with the rest of Division I. 80th or higher is a strength, 20th or lower a weakness.",
+    "Collapse rate: how often a team falls more than 10 points short of its expected margin.",
+    "Who beats them: the typical style of teams that have beaten them."]],
+  ["Bracket", ["Uses the official field once announced, and the top 68 from the rankings before then.",
+    "Finished tournament games are locked in. Remaining games are calculated on neutral courts, without any site proximity bonus."]],
+  ["Updates", ["Data updates each morning from November through April, when the home computer is on. The date at the top shows the last update."]]
+];
+function help() {
+  for (const [title, lines] of HELP) {
+    main.append(el("h2", title));
+    for (const line of lines) main.append(el("p", line));
+  }
+}
+
 function show() {
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  if (tab === "help") { main.replaceChildren(); return help(); }
   if (!data) return;
   main.replaceChildren();
   ({games, rankings, matchup, teams, bracket})[tab]();
