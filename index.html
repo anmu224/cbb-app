@@ -233,10 +233,17 @@ function projectedField() {
   return field;
 }
 
-const beat = (a, b) => data.neutral[data.teams.indexOf(a)][data.teams.indexOf(b)];
+const played = (a, b) => (data.results || []).find(r => (r[0] === a && r[1] === b) || (r[0] === b && r[1] === a));
+// A finished game is certain; anything else uses the model
+const beat = (a, b) => { const g = played(a, b); return g ? (g[0] === a ? 1 : 0) : data.neutral[data.teams.indexOf(a)][data.teams.indexOf(b)]; };
 function slots(field) {
-  // Final Four: East vs West, South vs Midwest
-  return REGIONS.flatMap(r => SEEDS.map(seed => field.find(e => e.region === r && e.seed === seed).teams));
+  // Final Four: East vs West, South vs Midwest, unless ESPN's listed matchup says otherwise
+  let order = REGIONS;
+  if (data.semifinal) {
+    const pair = data.semifinal.map(t => (field.find(e => e.teams.includes(t)) || {}).region);
+    if (pair[0] && pair[1] && pair[0] !== pair[1]) order = [...pair, ...REGIONS.filter(r => !pair.includes(r))];
+  }
+  return order.flatMap(r => SEEDS.map(seed => field.find(e => e.region === r && e.seed === seed).teams));
 }
 
 // Exact odds: each slot holds {team: chance of still being alive}
@@ -260,16 +267,23 @@ function odds(field) {
 }
 
 function play(field, random) {
-  const win = (a, b) => (random ? Math.random() < beat(a, b) : beat(a, b) >= .5) ? a : b;
+  const real = new Set();  // "round|team" for wins that actually happened
+  let round = -1;
+  const win = (a, b) => {
+    const t = (random ? Math.random() < beat(a, b) : beat(a, b) >= .5) ? a : b;
+    if (played(a, b)) real.add(round + "|" + t);
+    return t;
+  };
   let alive = slots(field).map(t => t.length > 1 ? win(t[0], t[1]) : t[0]);
   const rounds = [];
   let final = [];
   while (alive.length > 1) {
+    round++;
     if (alive.length === 2) final = alive;
     alive = Array.from({length: alive.length / 2}, (_, i) => win(alive[2 * i], alive[2 * i + 1]));
     rounds.push(alive);
   }
-  return {rounds, final};
+  return {rounds, final, real};
 }
 
 function bracket() {
@@ -286,7 +300,9 @@ function bracket() {
     const table = el("table"), head = el("tr");
     for (const h of ["Seed", "Team", "Champion", "Title game", "Final Four", "Elite 8", "Sweet 16", "Round of 32"]) head.append(el("th", h));
     table.append(head);
-    for (const [team, r] of Object.entries(odds(field)).sort((a, b) => b[1][5] - a[1][5])) {
+    const out = new Set((data.results || []).map(r => r[1]));
+    if (out.size) main.append(el("p", "Eliminated teams are hidden."));
+    for (const [team, r] of Object.entries(odds(field)).filter(([t]) => !out.has(t)).sort((a, b) => b[1][5] - a[1][5])) {
       const tr = el("tr");
       for (const v of [seedOf[team], team, ...[5, 4, 3, 2, 1, 0].map(i => pct(r[i]))]) tr.append(el("td", v));
       table.append(tr);
@@ -294,10 +310,12 @@ function bracket() {
     const scroll = el("div", undefined, "scroll"); scroll.append(table); main.append(scroll);
     return;
   }
-  const {rounds, final} = play(field, picks === "random");
+  const {rounds, final, real} = play(field, picks === "random");
   const champ = rounds[5][0], other = final.find(t => t !== champ);
   main.append(el("h2", "Champion: " + champ));
-  if (data.stats) {
+  const title = played(champ, other);
+  if (title) main.append(el("p", `Final score: ${champ} ${title[2]}, ${other} ${title[3]}`));
+  else if (data.stats) {
     const c = calc(champ, other, true);
     let hi = Math.round(c.homeScore), lo = Math.round(c.awayScore);
     if (hi <= lo) hi = lo + 1;
@@ -305,7 +323,7 @@ function bracket() {
   }
   rounds.forEach((teams, i) => {
     main.append(el("h2", ROUNDS[i]));
-    for (const t of teams) main.append(el("div", `(${seedOf[t]}) ${t}`));
+    for (const t of teams) main.append(el("div", `(${seedOf[t]}) ${t}` + (real.has(i + "|" + t) ? " ✓ result" : "")));
   });
 }
 
