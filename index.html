@@ -192,6 +192,26 @@ function matchup() {
 }
 
 let profileTeam = "";
+function rosterSection(team) {
+  const x = (data.extras || {})[team];
+  if (!x) return;
+  const all = Object.values(data.extras);
+  const height = v => Math.floor(v / 12) + "′" + (v % 12).toFixed(1) + "″";
+  main.append(el("h2", "Roster and home court"));
+  for (const [label, key, format] of [["Assist rate", "ast_rate", pct], ["Steal rate", "stl_rate", pct], ["Block rate", "blk_rate", pct],
+      ["Bench minutes", "bench_minutes", pct], ["Returning minutes", "continuity", pct], ["Average height", "height_in", height],
+      ["Experience (years)", "experience_years", v => v.toFixed(2)], ["Home court (points)", "venue_hca", v => v.toFixed(1)]]) {
+    if (x[key] == null) continue;
+    const known = all.map(t => t[key]).filter(v => v != null);
+    const row = el("div", undefined, "row"); row.append(el("span", label), el("b", format(x[key])));
+    main.append(row, el("div", "D1 average " + format(known.reduce((a, b) => a + b, 0) / known.length), "when"));
+  }
+  main.append(el("h2", "Players"));
+  for (const p of (data.players || {})[team] || [])
+    main.append(el("div", p.player, "row"), el("div",
+      `${p.min.toFixed(1)} min, ${p.pts.toFixed(1)} pts, ${p.reb.toFixed(1)} reb, ${p.ast.toFixed(1)} ast, ${p.stl.toFixed(1)} stl, ${p.blk.toFixed(1)} blk (${p.starts} starts in ${p.games} games)`, "when"));
+}
+
 function teams() {
   if (!data.profiles) return main.append(el("p", "Run daily.py and publish to see team profiles."));
   const s = el("select"); s.setAttribute("aria-label", "Team");
@@ -213,6 +233,7 @@ function teams() {
     row.append(top, el("div", `${tag}, ${rank} percentile (D1 average ${avg})`, "when"));
     main.append(row);
   }
+  rosterSection(profileTeam);
   main.append(el("h2", "Who beats them"));
   if (!st.loss_count) return main.append(el("p", "No losses recorded."));
   main.append(el("p", `Teams that beat them (${st.loss_count} losses) average:`));
@@ -350,7 +371,10 @@ const HELP = [
   ["Teams", ["AdjEM: points scored minus points allowed per 100 possessions, adjusted for opponents.",
     "Percentiles compare a team with the rest of Division I. 80th or higher is a strength, 20th or lower a weakness.",
     "Collapse rate: how often a team falls more than 10 points short of its expected margin.",
-    "Who beats them: the typical style of teams that have beaten them."]],
+    "Who beats them: the typical style of teams that have beaten them.",
+    "Returning minutes: share of minutes played by players who were on the team last season.",
+    "Home court: estimated home advantage in points, from home-and-home series.",
+    "Roster numbers are used in predictions only in November and December."]],
   ["Bracket", ["Uses the official field once announced, and the top 68 from the rankings before then.",
     "Finished tournament games are locked in. Remaining games are calculated on neutral courts, without any site proximity bonus."]],
   ["Updates", ["Data updates each morning from November through April, when the home computer is on. The date at the top shows the last update."]]
