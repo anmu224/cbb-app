@@ -203,30 +203,38 @@ function card(away, home, neutral, when, detail) {
   return box;
 }
 
-let filter = "All games";
+let filter = "All games", dayFilter = "All days";
+const dayOf = g => new Date(g.start).toLocaleDateString([], {weekday: "long", month: "short", day: "numeric"});
 function games() {
   const select = el("select"); select.setAttribute("aria-label", "Filter games");
   for (const f of ["All games", "Top 25", "Close (40–60%)"]) select.append(new Option(f, f));
   select.value = filter;
   select.onchange = () => { filter = select.value; show(); };
-  main.append(select);
+  const days = el("select"); days.setAttribute("aria-label", "Choose a day");
+  const names = [...new Set([...(data.games || [])].sort((a, b) => new Date(a.start) - new Date(b.start)).map(dayOf))];
+  if (!names.includes(dayFilter)) dayFilter = "All days";
+  for (const d of ["All days", ...names]) days.append(new Option(d, d));
+  days.value = dayFilter;
+  days.onchange = () => { dayFilter = days.value; show(); };
+  main.append(days, select);
   const top25 = t => data.rankings.some(r => r.team === t && r.rank <= 25);
   const list = (data.games || []).filter(g => {
+    if (dayFilter !== "All days" && dayOf(g) !== dayFilter) return false;
     if (filter === "Top 25") return top25(g.home) || top25(g.away);
     if (filter === "All games") return true;
     const p = (g.neutral ? data.neutral : data.home)[data.teams.indexOf(g.home)][data.teams.indexOf(g.away)];
     return p >= .4 && p <= .6;
   });
-  if (!list.length) return main.append(el("p", "No games listed from " + (data.games_date || "today") + "."));
+  if (!list.length) return main.append(el("p", "No games match these choices."));
   let day = "";
   for (const g of list.sort((a, b) => new Date(a.start) - new Date(b.start))) {
-    const start = new Date(g.start), label = start.toLocaleDateString([], {weekday: "long", month: "short", day: "numeric"});
+    const start = new Date(g.start), label = dayOf(g);
     if (label !== day) main.append(el("h2", day = label));
     main.append(card(g.away, g.home, g.neutral, start.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})));
   }
 }
 
-// Type to search; tap a match to choose it
+// Choose from the dropdown, or type to search and tap a match
 function teamPicker(value, label, onPick) {
   const box = el("div"), input = el("input"), list = el("div", undefined, "matches");
   input.placeholder = "Search " + label.toLowerCase(); input.setAttribute("aria-label", label);
@@ -237,14 +245,19 @@ function teamPicker(value, label, onPick) {
       .sort((a, b) => b.toLowerCase().startsWith(q) - a.toLowerCase().startsWith(q)).slice(0, 8);
     list.replaceChildren(...found.map(t => {
       const b = el("button", t);
-      b.onclick = () => { input.value = t; list.replaceChildren(); onPick(t); };
+      b.onclick = () => { input.value = t; select.value = t; list.replaceChildren(); onPick(t); };
       return b;
     }));
     if (!found.length) list.append(el("p", "No teams match."));
   };
   input.onfocus = () => { input.select(); };
-  input.oninput = () => { draw(); if (!input.value) onPick(""); };
-  box.append(input, list);
+  input.oninput = () => { draw(); if (!input.value) { select.value = ""; onPick(""); } };
+  const select = el("select"); select.setAttribute("aria-label", label + " list");
+  select.append(new Option(label + " list", ""));
+  for (const t of data.teams) select.append(new Option(t, t));
+  select.value = value;
+  select.onchange = () => { input.value = select.value; list.replaceChildren(); onPick(select.value); };
+  box.append(select, input, list);
   return box;
 }
 
