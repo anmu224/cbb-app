@@ -36,15 +36,36 @@ td:nth-child(2),th:nth-child(2){text-align:left}
 h2{font-size:1.1rem;margin:18px 0 4px}
 nav button{padding:10px 2px;font-size:.8rem}
 .pick{margin:12px 8px 0 0;padding:8px 12px;font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+header{padding:14px 16px 6px}
+.help{float:right;width:32px;height:32px;border-radius:50%;border:1px solid #fff;background:none;color:#fff;font:inherit}
+.help[aria-pressed=true]{background:#f07d38;border-color:#f07d38}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#14284b;padding-bottom:env(safe-area-inset-bottom)}
+nav button{display:flex;flex-direction:column;align-items:center;gap:2px;border:0;color:#b9c4da;padding:8px 2px;font-size:.72rem}
+nav button[aria-pressed=true]{color:#fff;font-weight:700}
+nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+main{padding-bottom:90px}
+:root{--card:#fff}
+@media(prefers-color-scheme:dark){:root{--card:#182844}}
+.game{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px}
+.side{display:flex;align-items:center;gap:8px;margin-top:8px}
+.side i{width:10px;height:28px;border-radius:3px;box-shadow:0 0 0 1px var(--line);flex:none}
+.side .name{flex:1}
+.side .score{color:var(--mute);font-variant-numeric:tabular-nums}
+.side b{min-width:4.2em;text-align:right;font-size:1.15rem;font-weight:400}
+.side.fav .name,.side.fav b{font-weight:700}
+.bar{margin-top:10px;border-radius:4px;overflow:hidden;box-shadow:0 0 0 1px var(--line)}
+summary{margin-top:8px;font-size:.85rem;color:var(--mute)}
 </style>
 </head>
 <body>
 <header>
+<button class="help" data-tab="help" aria-label="Help">?</button>
 <h1>CBB Predictor</h1>
 <p id="updated">Loading…</p>
-<nav><button data-tab="games">Games</button><button data-tab="rankings">Rankings</button><button data-tab="matchup">Matchup</button><button data-tab="teams">Teams</button><button data-tab="bracket">Bracket</button><button data-tab="help">Help</button></nav>
+
 </header>
 <main id="main"></main>
+<nav><button data-tab="games"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18"/></svg>Games</button><button data-tab="rankings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Rankings</button><button data-tab="matchup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-4-4M20 16H5l4 4"/></svg>Matchup</button><button data-tab="teams"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-8 12-8 12 0M16 6a3 3 0 010 6M18 14c2 1 3 3 3 6"/></svg>Teams</button><button data-tab="bracket"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h6v6H3M3 14h6v6H3M9 7h5v10H9M14 12h7"/></svg>Bracket</button></nav>
 <script>
 let data, tab = "games";
 const main = document.getElementById("main");
@@ -102,27 +123,32 @@ function calc(home, away, neutral) {
 function card(away, home, neutral, when, detail) {
   const i = data.teams.indexOf(home), j = data.teams.indexOf(away);
   const p = (neutral ? data.neutral : data.home)[i][j];
+  const c = data.stats ? calc(home, away, neutral) : null;
   const box = el("div", undefined, "game");
   box.append(el("div", when + (neutral ? ", neutral court" : ""), "when"));
-  for (const [team, prob, tag] of [[away, 1 - p, ""], [home, p, neutral ? "" : " (home)"]]) {
-    const row = el("div", undefined, "row");
-    row.append(el("span", rankOf(team) + team + tag), el("b", pct(prob)));
-    box.append(row);
-  }
+  const sides = [[away, 1 - p, c && c.awayScore, "", "var(--away)"], [home, p, c && c.homeScore, neutral ? "" : " (home)", "var(--home)"]];
   const bar = el("div", undefined, "bar");
-  for (const share of [1 - p, p]) { const s = el("i"); s.style.flex = share; bar.append(s); }
+  for (const [team, prob, score, tag, color] of sides) {
+    const row = el("div", undefined, "side" + (prob > .5 ? " fav" : ""));
+    const swatch = el("i"); swatch.style.background = color;
+    row.append(swatch, el("span", rankOf(team) + team + tag, "name"), el("span", score ? score.toFixed(1) : "", "score"), el("b", pct(prob)));
+    box.append(row);
+    const part = el("i"); part.style.flex = prob; part.style.background = color; bar.append(part);
+  }
   box.append(bar);
-  if (data.stats) {
-    const c = calc(home, away, neutral), sign = v => (v >= 0 ? "+" : "") + v.toFixed(3);
-    const note = t => box.append(el("div", t, "when"));
-    note(`Projected score ${c.awayScore.toFixed(1)} – ${c.homeScore.toFixed(1)}`);
+  if (c) {
+    const more = el("details"), sign = v => (v >= 0 ? "+" : "") + v.toFixed(3);
+    more.append(el("summary", detail ? "Matchup details" : "Why"));
+    const note = t => more.append(el("div", t, "when"));
     if (detail) {
+      more.open = true;
       for (const t of [away, home]) note(`${t}: AdjEM ${data.stats[t].adjem.toFixed(2)}, Elo ${data.stats[t].elo.toFixed(0)}`);
       note(`Spread: ${home} ${c.margin >= 0 ? "+" : ""}${c.margin.toFixed(1)} points`);
       note(`Pace ${c.poss.toFixed(1)} possessions, tempo clash ${c.clash.toFixed(1)}`);
       note(`Home style edges: shooting ${sign(c.efg)}, turnovers ${sign(c.tov)}, rebounding ${sign(c.reb)}`);
     }
     for (const r of c.reasons) note("• " + r);
+    box.append(more);
   }
   return box;
 }
@@ -387,13 +413,13 @@ function help() {
 }
 
 function show() {
-  for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-pressed", b.dataset.tab === tab);
+  for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", b.dataset.tab === tab);
   if (tab === "help") { main.replaceChildren(); return help(); }
   if (!data) return;
   main.replaceChildren();
   ({games, rankings, matchup, teams, bracket})[tab]();
 }
-document.querySelector("nav").onclick = e => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; show(); } };
+document.addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) { tab = b.dataset.tab; show(); window.scrollTo(0, 0); } });
 
 async function load() {
   try {
