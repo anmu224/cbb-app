@@ -66,6 +66,18 @@ summary{margin-top:8px;font-size:.85rem;color:var(--mute)}
 .meter{height:8px;margin:4px 0;background:var(--line);border-radius:4px;overflow:hidden}
 .meter i{display:block;height:100%;background:var(--away)}
 .meter i.good{background:#2e9e64}.meter i.bad{background:#d9503f}
+.matches button{display:block;width:100%;text-align:left;padding:10px;font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-top:0}
+.pick.on{background:#14284b;color:#fff}
+.tree{display:flex;gap:14px;overflow-x:auto;padding-bottom:8px}
+.round{flex:0 0 172px;display:flex;flex-direction:column}
+.round h3{font-size:.85rem;margin:10px 0 4px;color:var(--mute)}
+.games{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:8px}
+.match{position:relative;background:var(--card);border:1px solid var(--line);border-radius:8px;font-size:.78rem}
+.match div{display:flex;gap:6px;align-items:center;padding:5px 6px;min-height:34px;color:var(--mute)}
+.match div+div{border-top:1px solid var(--line)}
+.match small{min-width:1.4em}
+.match .won{color:var(--ink);font-weight:700}
+.round:not(:last-child) .match::after{content:"";position:absolute;left:100%;top:50%;width:14px;border-top:2px solid var(--line)}
 </style>
 </head>
 <body>
@@ -131,6 +143,32 @@ function calc(home, away, neutral) {
   return c;
 }
 
+// [label, stat, size of a meaningful gap, higher is better, format]
+const EDGES = [
+  ["better efficiency margin", "adjem", 8, true, v => v.toFixed(1)], ["better offense", "adjo", 6, true, v => v.toFixed(1)],
+  ["better defense", "adjd", 6, false, v => v.toFixed(1)], ["better shooting", "off_efg", .03, true, v => pct(v)],
+  ["tougher shot defense", "def_efg", .03, false, v => pct(v)], ["takes better care of the ball", "off_tov", .02, false, v => pct(v)],
+  ["forces more turnovers", "def_tov", .02, true, v => pct(v)], ["stronger offensive rebounding", "off_orb", .04, true, v => pct(v)],
+  ["stronger defensive rebounding", "def_orb", .035, false, v => pct(v)], ["gets to the line more", "off_ftr", .05, true, v => pct(v)],
+  ["fouls less", "def_ftr", .05, false, v => pct(v)], ["higher Elo", "elo", 100, true, v => v.toFixed(0)],
+  ["better recent form", "adjem_trend", 3, true, v => signed(v, 1)], ["tougher schedule", "sos", 4, true, v => signed(v, 1)],
+  ["fewer bad performances", "collapse_rate", .08, false, v => pct(v)]
+];
+
+// When no reason favors the team the model picks, show its biggest real advantages
+function favoriteReasons(reasons, fav, dog) {
+  if (reasons.some(r => r.endsWith("favors " + fav) || r.startsWith("Efficiency edge: " + fav + " ("))) return reasons;
+  const all = t => Object.assign({}, data.rankings.find(r => r.team === t), data.stats[t]);
+  const f = all(fav), d = all(dog);
+  const found = EDGES.filter(([, key]) => f[key] != null && d[key] != null)
+    .map(([label, key, gap, higher, format]) => ({label, key, format, size: (higher ? 1 : -1) * (f[key] - d[key]) / gap}))
+    .filter(e => e.size > 0 && e.format(f[e.key]) !== e.format(d[e.key]))
+    .sort((a, b) => b.size - a.size).slice(0, 2)
+    .map(e => `In favor of ${fav}: ${e.label} (${e.format(f[e.key])} vs ${e.format(d[e.key])})`);
+  if (!found.length) found.push(`The model favors ${fav} on its overall profile, with no single clear statistical edge.`);
+  return [...found, ...reasons.filter(r => !r.startsWith("Evenly matched"))];
+}
+
 function card(away, home, neutral, when, detail) {
   const i = data.teams.indexOf(home), j = data.teams.indexOf(away);
   const p = (neutral ? data.neutral : data.home)[i][j];
@@ -158,7 +196,8 @@ function card(away, home, neutral, when, detail) {
       note(`Pace ${c.poss.toFixed(1)} possessions, tempo clash ${c.clash.toFixed(1)}`);
       note(`Home style edges: shooting ${sign(c.efg)}, turnovers ${sign(c.tov)}, rebounding ${sign(c.reb)}`);
     }
-    for (const r of c.reasons) note("• " + r);
+    const [fav, dog] = p >= .5 ? [home, away] : [away, home];
+    for (const r of favoriteReasons(c.reasons, fav, dog)) note("• " + r);
     box.append(more);
   }
   return box;
@@ -178,10 +217,35 @@ function games() {
     const p = (g.neutral ? data.neutral : data.home)[data.teams.indexOf(g.home)][data.teams.indexOf(g.away)];
     return p >= .4 && p <= .6;
   });
-  if (!list.length) return main.append(el("p", "No games listed for " + (data.games_date || "today") + "."));
-  for (const g of list)
-    main.append(card(g.away, g.home, g.neutral,
-      new Date(g.start).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"})));
+  if (!list.length) return main.append(el("p", "No games listed from " + (data.games_date || "today") + "."));
+  let day = "";
+  for (const g of list.sort((a, b) => new Date(a.start) - new Date(b.start))) {
+    const start = new Date(g.start), label = start.toLocaleDateString([], {weekday: "long", month: "short", day: "numeric"});
+    if (label !== day) main.append(el("h2", day = label));
+    main.append(card(g.away, g.home, g.neutral, start.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})));
+  }
+}
+
+// Type to search; tap a match to choose it
+function teamPicker(value, label, onPick) {
+  const box = el("div"), input = el("input"), list = el("div", undefined, "matches");
+  input.placeholder = "Search " + label.toLowerCase(); input.setAttribute("aria-label", label);
+  input.value = value; input.autocomplete = "off";
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const found = data.teams.filter(t => t.toLowerCase().includes(q))
+      .sort((a, b) => b.toLowerCase().startsWith(q) - a.toLowerCase().startsWith(q)).slice(0, 8);
+    list.replaceChildren(...found.map(t => {
+      const b = el("button", t);
+      b.onclick = () => { input.value = t; list.replaceChildren(); onPick(t); };
+      return b;
+    }));
+    if (!found.length) list.append(el("p", "No teams match."));
+  };
+  input.onfocus = () => { input.select(); };
+  input.oninput = () => { draw(); if (!input.value) onPick(""); };
+  box.append(input, list);
+  return box;
 }
 
 let sortBy = "rank", query = "";
@@ -220,14 +284,8 @@ function matchup() {
     if (pick.away && pick.home && pick.away !== pick.home) out.append(card(pick.away, pick.home, pick.neutral, "Prediction", true));
     else out.append(el("p", "Pick two different teams."));
   };
-  for (const side of ["away", "home"]) {
-    const s = el("select"); s.setAttribute("aria-label", side + " team");
-    s.append(new Option(side === "away" ? "Away team" : "Home team", ""));
-    for (const t of data.teams) s.append(new Option(t, t));
-    s.value = pick[side];
-    s.onchange = () => { pick[side] = s.value; draw(); };
-    main.append(s);
-  }
+  for (const side of ["away", "home"])
+    main.append(teamPicker(pick[side], side === "away" ? "Away team" : "Home team", t => { pick[side] = t; draw(); }));
   const label = el("label"), box = el("input");
   box.type = "checkbox"; box.checked = pick.neutral;
   box.onchange = () => { pick.neutral = box.checked; draw(); };
@@ -258,12 +316,7 @@ function rosterSection(team) {
 
 function teams() {
   if (!data.profiles) return main.append(el("p", "Run daily.py and publish to see team profiles."));
-  const s = el("select"); s.setAttribute("aria-label", "Team");
-  s.append(new Option("Choose a team", ""));
-  for (const t of data.teams) s.append(new Option(t, t));
-  s.value = profileTeam;
-  s.onchange = () => { profileTeam = s.value; show(); };
-  main.append(s);
+  main.append(teamPicker(profileTeam, "Team", t => { profileTeam = t; show(); }));
   const st = data.stats[profileTeam];
   if (!st) return;
   main.append(el("h2", rankOf(profileTeam) + profileTeam),
@@ -294,7 +347,7 @@ function teams() {
 const REGIONS = ["East", "West", "South", "Midwest"];
 const SEEDS = [1, 16, 8, 9, 5, 12, 4, 13, 6, 11, 3, 14, 7, 15, 2, 10];
 const ROUNDS = ["Round of 32", "Sweet 16", "Elite 8", "Final Four", "Title game", "Champion"];
-let picks = "";
+let picks = "fav";
 
 function projectedField() {
   const top = data.rankings.slice(0, 68).map(r => r.team), field = [];
@@ -341,14 +394,15 @@ function odds(field) {
 }
 
 function play(field, random) {
-  const real = new Set();  // "round|team" for wins that actually happened
+  const first = [], real = new Set();  // "round|team" for wins that actually happened
   let round = -1;
   const win = (a, b) => {
     const t = (random ? Math.random() < beat(a, b) : beat(a, b) >= .5) ? a : b;
     if (played(a, b)) real.add(round + "|" + t);
     return t;
   };
-  let alive = slots(field).map(t => t.length > 1 ? win(t[0], t[1]) : t[0]);
+  const playIn = {};
+  let alive = slots(field).map((t, i) => t.length > 1 ? (playIn[i] = win(t[0], t[1])) : t[0]);
   const rounds = [];
   let final = [];
   while (alive.length > 1) {
@@ -357,7 +411,46 @@ function play(field, random) {
     alive = Array.from({length: alive.length / 2}, (_, i) => win(alive[2 * i], alive[2 * i + 1]));
     rounds.push(alive);
   }
-  return {rounds, final, real};
+  const order = slots(field);
+  order.forEach((t, i) => first.push(rounds.length && t.length > 1 ? playIn[i] : t[0]));
+  return {rounds, final, real, first};
+}
+
+let area = 0, saved = null;
+function matchBox(a, b, winner, level, real, seedOf) {
+  const box = el("div", undefined, "match");
+  for (const t of [a, b]) {
+    const row = el("div", undefined, t === winner ? "won" : "");
+    const mark = t === winner && real.has(level + "|" + t) ? " ✓" : "";
+    row.append(el("small", seedOf[t]), el("span", t + mark));
+    box.append(row);
+  }
+  return box;
+}
+
+// Regions show four rounds side by side; the last view is the Final Four
+function drawBracket(sim, field, seedOf) {
+  const levels = [sim.first, ...sim.rounds];
+  const order = [0, 1, 2, 3].map(i => field.find(e => e.teams.includes(sim.first[i * 16])).region);
+  const tabs = el("div");
+  [...order, "Final Four"].forEach((name, i) => {
+    const b = el("button", name, "pick" + (i === area ? " on" : ""));
+    b.onclick = () => { area = i; show(); };
+    tabs.append(b);
+  });
+  const tree = el("div", undefined, "tree");
+  const column = (title, level, from, to) => {
+    const col = el("div", undefined, "round");
+    col.append(el("h3", title));
+    const games = el("div", undefined, "games");
+    for (let i = from; i < to; i += 2)
+      games.append(matchBox(levels[level][i], levels[level][i + 1], levels[level + 1][i / 2], level, sim.real, seedOf));
+    col.append(games); tree.append(col);
+  };
+  if (area < 4) ["Round of 64", "Round of 32", "Sweet 16", "Elite 8"].forEach((title, k) =>
+    column(title, k, (area * 16) >> k, ((area + 1) * 16) >> k));
+  else { column("Final Four", 4, 0, 4); column("Title game", 5, 0, 2); }
+  main.append(tabs, tree);
 }
 
 function bracket() {
@@ -367,7 +460,7 @@ function bracket() {
   main.append(el("p", data.field ? "Official NCAA field, simulated on neutral courts." : "Projected field: top 68 from the rankings, neutral courts."));
   for (const [value, text] of [["", "Title odds"], ["fav", "Favorites bracket"], ["random", "Simulate a bracket"]]) {
     const b = el("button", text, "pick");
-    b.onclick = () => { picks = value; show(); };
+    b.onclick = () => { picks = value; saved = null; show(); };
     main.append(b);
   }
   if (!picks) {
@@ -384,7 +477,8 @@ function bracket() {
     const scroll = el("div", undefined, "scroll"); scroll.append(table); main.append(scroll);
     return;
   }
-  const {rounds, final, real} = play(field, picks === "random");
+  saved = saved || play(field, picks === "random");  // switching regions keeps the same simulation
+  const {rounds, final} = saved;
   const champ = rounds[5][0], other = final.find(t => t !== champ);
   main.append(el("h2", "Champion: " + champ));
   const title = played(champ, other);
@@ -395,10 +489,7 @@ function bracket() {
     if (hi <= lo) hi = lo + 1;
     main.append(el("p", `Title game: ${champ} ${hi}, ${other} ${lo}`));
   }
-  rounds.forEach((teams, i) => {
-    main.append(el("h2", ROUNDS[i]));
-    for (const t of teams) main.append(el("div", `(${seedOf[t]}) ${t}` + (real.has(i + "|" + t) ? " ✓ result" : "")));
-  });
+  drawBracket(saved, field, seedOf);
 }
 
 const HELP = [
