@@ -55,6 +55,17 @@ main{padding-bottom:90px}
 .side.fav .name,.side.fav b{font-weight:700}
 .bar{margin-top:10px;border-radius:4px;overflow:hidden;box-shadow:0 0 0 1px var(--line)}
 summary{margin-top:8px;font-size:.85rem;color:var(--mute)}
+.team{display:flex;align-items:center;gap:10px;width:100%;margin-top:8px;padding:12px;font:inherit;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px}
+.team .num{min-width:2.2em;color:var(--mute);font-variant-numeric:tabular-nums}
+.team .name{flex:1}
+.team b{min-width:3.4em;text-align:right;font-variant-numeric:tabular-nums}
+.move{font-size:.8rem}
+.up{color:#1b7f4b}.down{color:#c0392b}
+@media(prefers-color-scheme:dark){.up{color:#55c98a}.down{color:#ff7b6b}}
+.stat{margin-top:14px}
+.meter{height:8px;margin:4px 0;background:var(--line);border-radius:4px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--away)}
+.meter i.good{background:#2e9e64}.meter i.bad{background:#d9503f}
 </style>
 </head>
 <body>
@@ -173,25 +184,32 @@ function games() {
       new Date(g.start).toLocaleString([], {weekday: "short", hour: "numeric", minute: "2-digit"})));
 }
 
+let sortBy = "rank", query = "";
 function rankings() {
-  const search = el("input"); search.placeholder = "Find a team"; search.setAttribute("aria-label", "Find a team");
-  const table = el("table");
+  const search = el("input"); search.placeholder = "Find a team"; search.setAttribute("aria-label", "Find a team"); search.value = query;
+  const sort = el("select"); sort.setAttribute("aria-label", "Sort by");
+  for (const [key, text] of [["rank", "Sort by rank"], ["adjem_trend", "Sort by form"], ["sos", "Sort by strength of schedule"], ["luck", "Sort by luck"]])
+    sort.append(new Option(text, key));
+  sort.value = sortBy;
+  const list = el("div", undefined, "list");
   const draw = () => {
-    table.replaceChildren();
-    const head = el("tr");
-    for (const h of ["#", "Team", "Rating", "Change", "Form", "All-D1", "Top 25", "Elo", "SOS", "Luck"]) head.append(el("th", h));
-    table.append(head);
-    for (const r of data.rankings.filter(r => r.team.toLowerCase().includes(search.value.toLowerCase()))) {
-      const tr = el("tr"), c = r.rank_change || 0;
-      for (const v of [r.rank, r.team, r.model_rating.toFixed(1), c > 0 ? "▲" + c : c < 0 ? "▼" + -c : "–",
-        (r.adjem_trend > 0 ? "+" : "") + r.adjem_trend.toFixed(1), pct(r.all_d1_win_prob), pct(r.avg_top25_win_prob), r.elo.toFixed(0), signed(r.sos, 1), signed(r.luck, 3)]) tr.append(el("td", v));
-      tr.onclick = () => { profileTeam = r.team; tab = "teams"; show(); window.scrollTo(0, 0); };
-      table.append(tr);
+    list.replaceChildren();
+    const rows = data.rankings.filter(r => r.team.toLowerCase().includes(query.toLowerCase()))
+      .sort((a, b) => sortBy === "rank" ? a.rank - b.rank : (b[sortBy] ?? -Infinity) - (a[sortBy] ?? -Infinity));
+    for (const r of rows) {
+      const c = r.rank_change || 0, row = el("button", undefined, "team");
+      const value = sortBy === "rank" ? r.model_rating.toFixed(1) : signed(r[sortBy], sortBy === "luck" ? 3 : 1);
+      row.append(el("span", r.rank, "num"), el("span", r.team, "name"),
+        el("span", c > 0 ? "▲" + c : c < 0 ? "▼" + -c : "", c > 0 ? "move up" : "move down"), el("b", value));
+      row.onclick = () => { profileTeam = r.team; tab = "teams"; show(); window.scrollTo(0, 0); };
+      list.append(row);
     }
+    if (!rows.length) list.append(el("p", "No teams match."));
   };
-  search.oninput = draw; draw();
-  const scroll = el("div", undefined, "scroll"); scroll.append(table);
-  main.append(search, scroll);
+  search.oninput = () => { query = search.value; draw(); };
+  sort.onchange = () => { sortBy = sort.value; draw(); };
+  draw();
+  main.append(search, sort, list);
 }
 
 const pick = {away: "", home: "", neutral: false};
@@ -253,10 +271,15 @@ function teams() {
   const c = data.rankings.find(r => r.team === profileTeam);
   if (c && c.sos != null)
     main.append(el("p", `Strength of schedule ${signed(c.sos, 2)} (opponents' offense ${c.sos_o.toFixed(1)}, defense ${c.sos_d.toFixed(1)}), luck ${signed(c.luck, 3)}`));
+  if (c)
+    main.append(el("p", `Rating ${c.model_rating.toFixed(1)}, form ${signed(c.adjem_trend, 1)}, win rate against all D1 ${pct(c.all_d1_win_prob)}, against top 25 ${pct(c.avg_top25_win_prob)}`));
   for (const [label, val, avg, rank, tag] of data.profiles[profileTeam]) {
-    const row = el("div", undefined, "game");
+    const row = el("div", undefined, "stat");
     const top = el("div", undefined, "row"); top.append(el("span", label), el("b", val));
-    row.append(top, el("div", `${tag}, ${rank} percentile (D1 average ${avg})`, "when"));
+    const meter = el("div", undefined, "meter"), fill = el("i", undefined, tag === "STRENGTH" ? "good" : tag === "WEAKNESS" ? "bad" : "");
+    fill.style.width = parseInt(rank, 10) + "%"; meter.append(fill);
+    const name = tag === "STRENGTH" ? "Strength" : tag === "WEAKNESS" ? "Weakness" : tag;
+    row.append(top, meter, el("div", `${name}, ${rank} percentile (D1 average ${avg})`, "when"));
     main.append(row);
   }
   rosterSection(profileTeam);
