@@ -186,7 +186,7 @@ function card(away, home, neutral, when, detail) {
   }
   box.append(bar);
   if (c) {
-    const more = el("details"), sign = v => (v >= 0 ? "+" : "") + v.toFixed(3);
+    const more = el("details"), edge = v => Math.abs(v) < .0005 ? "even" : `${v > 0 ? home : away} +${Math.abs(v).toFixed(3)}`;
     more.append(el("summary", detail ? "Matchup details" : "Why"));
     const note = t => more.append(el("div", t, "when"));
     if (detail) {
@@ -194,7 +194,7 @@ function card(away, home, neutral, when, detail) {
       for (const t of [away, home]) note(`${t}: AdjEM ${data.stats[t].adjem.toFixed(2)}, Elo ${data.stats[t].elo.toFixed(0)}`);
       note(`Spread: ${home} ${c.margin >= 0 ? "+" : ""}${c.margin.toFixed(1)} points`);
       note(`Pace ${c.poss.toFixed(1)} possessions, tempo clash ${c.clash.toFixed(1)}`);
-      note(`Home style edges: shooting ${sign(c.efg)}, turnovers ${sign(c.tov)}, rebounding ${sign(c.reb)}`);
+      for (const [label, v] of [["Shooting", c.efg], ["Turnover", c.tov], ["Rebounding", c.reb]]) note(`${label} edge: ${edge(v)}`);
     }
     const [fav, dog] = p >= .5 ? [home, away] : [away, home];
     for (const r of favoriteReasons(c.reasons, fav, dog)) note("• " + r);
@@ -510,9 +510,10 @@ const HELP = [
     "Filter by Top 25 matchups or close games (40% to 60%)."]],
   ["Win odds, score and spread", ["Win odds come from a combination of machine learning models trained on past games.",
     "The spread and projected score margin are converted from those odds, so they favor the same team. Total points come from efficiency and pace.",
-    "Home court advantage is included unless the game is on a neutral court."]],
+    "Home court advantage is included unless the game is on a neutral court.",
+    "Early in the season (November and December), the models also use extra data: returning minutes, experience, bench use, assist, steal and block rates, and each venue's home advantage."]],
   ["Reasons and style edges", ["Reasons point out notable matchup factors. They explain style differences and aren't a full account of how the model reached its odds.",
-    "Positive shooting, turnover and rebounding edges favor the home team, or the second team listed on neutral courts.",
+    "Shooting, turnover and rebounding edges name the team that holds the advantage and how large it is.",
     "Pace is the expected number of possessions. Tempo clash is the gap between the teams' usual speeds."]],
   ["Rankings", ["Rating: the model's strength rating, where 50 is an average team.",
     "Change: places moved since the previous update.",
